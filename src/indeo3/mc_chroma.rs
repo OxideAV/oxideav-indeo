@@ -191,7 +191,7 @@ impl MvPixelOffsetInterpretation {
 /// plane-role classification of a strip-context slot index.
 ///
 /// Local to this module so the §5.5 chroma-scaling surface does
-/// not couple to [`super::strip_context`]'s [`super::PlaneRole`]
+/// not couple to `super::strip_context`'s [`super::PlaneRole`]
 /// (which carries the strip-context array dimension's invariants;
 /// the §5.5 surface only needs the §5.1 split between luma and
 /// chroma slot indices for the MC fetcher).

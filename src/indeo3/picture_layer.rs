@@ -81,7 +81,7 @@ pub const MIN_PRELUDE_LEN: usize = NUM_VECTORS_FIELD_LEN;
 /// i32) OR strictly greater than the spec/02 §2 budget
 /// `data_size/8` is **not** an error: per spec/02 §2 the decoder
 /// silently skips that plane and moves to the next `plane_idx`.
-/// Such planes surface as [`PlanePresence::Skipped`].
+/// Such planes surface as `PlanePresence::Skipped`.
 ///
 /// Only structurally impossible offsets — those whose computed
 /// plane base lies outside the input buffer, or whose
@@ -759,7 +759,7 @@ impl PlaneDecodePlan {
     ///
     /// `slot_idx_src` and `slot_idx_dst` are set to the same value
     /// per spec/02 §10 item 3 — matching the [`slot_descriptor`]'s
-    /// [`slot_index`](super::strip_context::StripSlotDescriptor::slot_index)
+    /// `slot_index`
     /// that the picture-layer plan already names. A caller modelling
     /// the spec/02 §10 item 3 hypothetical inter-bank read may
     /// override either field on the returned struct after the bridge.

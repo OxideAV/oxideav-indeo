@@ -211,7 +211,7 @@
 //! "end-of-plane padding" surface bridging the structural plane
 //! layout to the (orthogonal) binary-tree walker's actual
 //! consumption count. A later round adds the spec/02 §6.2 per-frame
-//! plane-iteration terminator ([`frame_exit`]): [`PLANE_ITERATION_ORDER`]
+//! plane-iteration terminator (`frame_exit`): [`PLANE_ITERATION_ORDER`]
 //! pins the §8 `[2, 1, 0]` (U, V, Y) count-down loop order;
 //! [`PER_PLANE_DECODE_CALL_SITE_RVA`] / [`PER_PLANE_DECODE_ENTRY_RVA`]
 //! / [`PER_PLANE_DECODE_RET_RVA`] / [`PER_PLANE_DECODE_RET_CLEANUP_BYTES`]
@@ -239,7 +239,7 @@
 //! chroma upsampler — replicating each chroma sample into a 4×4
 //! output block ([`CHROMA_UPSAMPLE_FACTOR`]). A later
 //! round adds the spec/05 §5.1 / §5.2 / §7.2 + spec/03 §5.5
-//! buffer-mutating MC executor ([`mc_exec`]):
+//! buffer-mutating MC executor (`mc_exec`):
 //! [`boundary_fixup_dst_cell_offset`] runs the §7.2 `[esp+0x34]`
 //! boundary-fix-up reduction (`bank[+0x700][cl] sar 2 +
 //! extra_offset + ch`, [`BOUNDARY_FIXUP_SCRATCH_OFFSET`] /

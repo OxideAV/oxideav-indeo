@@ -249,7 +249,7 @@ fn predictor_dword(buffer: &[u8], write_offset: usize) -> u32 {
 /// right (§2.4 row-major order). Each position:
 ///
 /// 1. reads the row-above predictor DWORD from the buffer
-///    ([`predictor_dword`], `[edi - 0xb0]`),
+///    (`predictor_dword`, `[edi - 0xb0]`),
 /// 2. applies the per-variant emission ([`super::emit_variant`]) — the
 ///    §2.1 dyad-pair add plus the variant's store shape,
 /// 3. writes the emitted DWORD(s) into the buffer at the destination

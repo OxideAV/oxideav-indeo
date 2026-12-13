@@ -319,7 +319,7 @@ impl StripArenaCapacity {
 ///
 /// The bytes are interpreted as little-endian per `spec/00 §3`
 /// ("All multi-byte fields are little-endian"). The function does
-/// not check the slot's own size against [`STRIP_SLOT_STRIDE`]; it
+/// not check the slot's own size against `STRIP_SLOT_STRIDE`; it
 /// only checks the six base-pointer fields.
 pub fn base_pointer_aliases_equal(slot_bytes: &[u8]) -> Option<bool> {
     let required_len = slot_field::BASE_PTR_5 + 4;

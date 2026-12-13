@@ -322,7 +322,7 @@ fn position_class(row: usize, dword: usize) -> PositionClass {
 ///   records a [`PositionEffect::RowSkip`] and advances past the skipped
 ///   rows. `0xFD` ends the cell.
 /// * **escape `0xFB`** → reads the counter byte and returns
-///   [`CellOutcome::Terminated`] (`spec/06 §4.4`).
+///   `CellOutcome::Terminated` (`spec/06 §4.4`).
 /// * **escape `0xF8` / `0xF9` / `0xFA` / `0xFC`** → checked against the
 ///   §4.3 acceptance matrix; accepted ones terminate or mark and end the
 ///   cell, position-rejected ones return [`CellReconstructError::EscapeFault`].
