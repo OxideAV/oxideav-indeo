@@ -795,9 +795,13 @@ impl<'a, 'b> Walker<'a, 'b> {
     /// Families C / D (`wide` false): 4×8 blocks, and E / F (`wide`
     /// true): 8×8 blocks. Four codes per block, each producing a row
     /// stored as a `(avg, cur)` row pair, doubled horizontally for E /
-    /// F. C / D are E / F without the horizontal doubling, which the
-    /// reference decoder's output bears out on every frame of the
-    /// films that use them.
+    /// F. The shape, the predictors and the four code positions per
+    /// block of C / D are `spec/06 §3.4` and the escape tables of
+    /// `tables/04-unpacker-dispatch.csv`; that their row pairs are E /
+    /// F's without the horizontal doubling is an inference from the E /
+    /// F kernels, checked only by comparing pictures with another
+    /// decoder run as a black box on films that use these families —
+    /// the staged fixtures do not exercise C / D.
     fn body_pairs(
         &mut self,
         cell: &CellRect,
