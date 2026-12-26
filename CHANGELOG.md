@@ -6,6 +6,17 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- indeo3: cell families C and D, the 4×8 cells (mode bytes `3x` / `4x`
+  without motion compensation, `Bx` / `Cx` with it), decode instead of
+  returning `CellDecodeError::UnsupportedFamily`. Each code gives a
+  row of four pixels stored as a row pair — for C the coded row and its
+  average with the row above, for D the same deltas on both rows of the
+  motion-compensated content — the E / F kernels without the horizontal
+  doubling. The staged fixtures do not exercise these families; the
+  pictures were compared with another decoder run as a black box
+
 ## [0.0.6](https://github.com/OxideAV/oxideav-indeo/compare/v0.0.5...v0.0.6) - 2026-12-13
 
 ### Other
