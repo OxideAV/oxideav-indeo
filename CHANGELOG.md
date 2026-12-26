@@ -6,6 +6,18 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.0.7](https://github.com/OxideAV/oxideav-indeo/compare/v0.0.6...v0.0.7) - 2026-12-26
+
+### Fixed
+
+- fixup for #12: changelog entry, and say in the code where the C / D kernel comes from
+
+### Other
+
+- Merge branch 'master' into indeo3-families-cd
+- test families C and D against E and F on hand-built frames
+- decode cell families C and D (4x8 cells)
+
 ### Added
 
 - indeo3: cell families C and D, the 4×8 cells (mode bytes `3x` / `4x`
