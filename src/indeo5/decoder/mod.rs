@@ -86,10 +86,25 @@
 //! pixels that the vendor driver, converting to RGB, fills with the
 //! transparency colour ([`Iv50Transparency`]).
 //!
+//! ## Tiles
+//!
+//! spec/02 §4.1 and spec/03 §1.1 give different tile counts for a
+//! decomposed band and neither gives a chroma band's tile size. Here a
+//! tile covers the same part of the picture in every band, its DC sum
+//! and vectors start anew, and a macroblock that inherits takes its
+//! vector and type from the one at its index in the same tile of luma
+//! band 0. Confirmed for one luma band on a 320 by 240 stream with
+//! tiles of 128 samples (LOGO.AVI of the game Tarmanian Tactics): the
+//! `YUY2` output of all its 151 frames is byte-exact against the vendor
+//! driver's. Four luma bands with tiles follow the same rule, which no
+//! film at hand shows.
+//!
 //! ## Refused
 //!
 //! [`Iv50Error::Unsupported`] for what the staged text leaves open:
-//! several tiles (spec/02 §4.1 against spec/03 §1.1), a locked stream
+//! tiles with half-size chroma or in a picture whose sides are not
+//! multiples of 4, transparency in a picture of several tiles, a coded
+//! tile without a size before a band's last tile, a locked stream
 //! (spec/02 §1.3), seven-band luma and four-band chroma (spec/06 §3.3,
 //! §5.1), a transform whose size differs from the block size and the
 //! one-axis and identity transforms of a chroma band (spec/06 §6 item
@@ -663,7 +678,12 @@ impl Iv50Decoder {
                 job.decode(&mut r)?;
                 pos = match hdr.size {
                     Some(s) => pos + s as usize,
-                    None => r.byte_pos(),
+                    None => {
+                        // An empty tile at the end leaves the reader inside
+                        // a byte; the next band starts on a whole one.
+                        r.align();
+                        r.byte_pos()
+                    }
                 };
             }
         }
@@ -814,6 +834,10 @@ fn build_layout(gop: &GopHeader) -> Vec<PlaneLayout> {
     let (cw, ch) = gop.chroma_size();
     let (cw, ch) = (cw as usize, ch as usize);
     let mut layouts = Vec::with_capacity(3);
+    // The first record of each tile of luma band 0. Every band has the same
+    // number of tiles, but its macroblocks can be of another size, so the
+    // inheriting bands look their tile's records up here.
+    let mut rec_bases: Vec<usize> = Vec::new();
     for plane in 0..3 {
         let (pw, ph, infos) = if plane == 0 {
             (lw, lh, &gop.luma_info)
@@ -837,17 +861,39 @@ fn build_layout(gop: &GopHeader) -> Vec<PlaneLayout> {
             } else {
                 bi + 6
             };
-            // One tile covering the band (multi-tile streams are refused
-            // by the GOP header reader).
+            // A tile covers the same part of the picture in every band: its
+            // side shrinks with the plane and with the split into bands.
             let mb = info.mb_size as usize;
-            let tiles = vec![TileGeom {
-                x: 0,
-                y: 0,
-                cols: bw.div_ceil(mb),
-                rows: bh.div_ceil(mb),
-                copy_width: pitch,
-                rec_base: 0,
-            }];
+            let mut side = gop.tile_size as usize;
+            if plane != 0 {
+                side >>= gop.chroma_shift();
+            }
+            if n > 1 {
+                side /= 2;
+            }
+            if gop.tile_size == 0 {
+                side = bw.max(bh);
+            }
+            let mut tiles = Vec::new();
+            let mut next_rec = 0;
+            for y in (0..bh).step_by(side) {
+                for x in (0..bw).step_by(side) {
+                    let (w, h) = (side.min(bw - x), side.min(bh - y));
+                    let (cols, rows) = (w.div_ceil(mb), h.div_ceil(mb));
+                    if plane == 0 && bi == 0 {
+                        rec_bases.push(next_rec);
+                        next_rec += cols * rows;
+                    }
+                    tiles.push(TileGeom {
+                        x,
+                        y,
+                        cols,
+                        rows,
+                        copy_width: if x + side < bw { side } else { pitch - x },
+                        rec_base: rec_bases[tiles.len()],
+                    });
+                }
+            }
             bands.push(BandGeom {
                 height: bh,
                 pitch,

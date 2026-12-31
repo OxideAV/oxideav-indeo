@@ -654,7 +654,7 @@ fn four_band_flat_low_band() {
 /// The synthetic streams of this module with every bit flipped and at
 /// every length: the paths the staged frames do not reach (four bands
 /// with one-axis transforms, half-size chroma, inherited vectors,
-/// escapes) must return as well.
+/// escapes, tiles) must return as well.
 #[test]
 fn corrupted_synthetic_streams_return() {
     let (_, half_intra, _) = half_chroma_intra();
@@ -710,10 +710,12 @@ fn corrupted_synthetic_streams_return() {
         )
     };
     let four = four_band_intra([5, -3, 9, 2, -7, 4, 11, -6], true);
-    let sequences: [Vec<&[u8]>; 3] = [
+    let [tiled_intra, tiled_inter] = four_band_frames(true);
+    let sequences: [Vec<&[u8]>; 4] = [
         vec![&half_intra, &inherit],
         vec![&ref32, &moving],
         vec![&four],
+        vec![&tiled_intra, &tiled_inter],
     ];
     for seq in &sequences {
         // The clean sequence decodes.
@@ -972,7 +974,7 @@ fn synthetic_sequences_as_fuzz_seeds() {
             Some(&chroma),
         )
     };
-    let seeds: [(&str, Vec<Vec<u8>>); 3] = [
+    let seeds: [(&str, Vec<Vec<u8>>); 4] = [
         ("half-chroma", vec![half_intra, inherit]),
         (
             "motion",
@@ -988,6 +990,7 @@ fn synthetic_sequences_as_fuzz_seeds() {
             "four-band",
             vec![four_band_intra([5, -3, 9, 2, -7, 4, 11, -6], true)],
         ),
+        ("tiles", four_band_frames(true).to_vec()),
     ];
     for (name, frames) in &seeds {
         // Every sequence decodes.
@@ -1002,5 +1005,279 @@ fn synthetic_sequences_as_fuzz_seeds() {
             let path = std::path::Path::new(&dir).join(format!("synthetic-{name}.seq"));
             std::fs::write(path, &packed).unwrap();
         }
+    }
+}
+
+/// A 96x64 picture in tiles of 64: two tiles in every band. The DC sum
+/// starts anew in the second tile, and the chroma macroblocks of a tile
+/// inherit from the luma macroblocks of the same tile.
+#[test]
+fn tiles_have_their_own_dc_sum_and_inherit_by_tile() {
+    let gop = Gop {
+        flags: 0x40,
+        ..Gop::simple(96, 64)
+    };
+    // Luma: 4 and 2 macroblocks of four blocks across, 4 down. Chroma
+    // (24x16, tiles of 16): the same counts, of one block.
+    let level = |k: usize| [3, -2, 1, 4, -5, 2][k % 6];
+    let coded = |n: usize, blocks: usize| -> Vec<Mb> {
+        (0..n)
+            .map(|m| {
+                let levels: Vec<i32> = (0..blocks).map(|j| level(m * blocks + j)).collect();
+                dc_mb(&levels)
+            })
+            .collect()
+    };
+    let tiled = |band: Band| Band {
+        tiles: vec![16, 8],
+        ..band
+    };
+    let luma = tiled(Band::new(true, coded(24, 4)));
+    let chroma = tiled(Band::new(false, coded(24, 1)));
+    let intra = frame(
+        0,
+        0,
+        Some(&gop),
+        0,
+        &[Some(&luma)],
+        Some(&chroma),
+        Some(&chroma),
+    );
+    // The band sample at (x, y), with macroblocks of `mb` samples and
+    // `per` blocks each way, and the first tile `split` samples wide.
+    let model = |blocks: usize, mb: usize, group: usize| {
+        let levels: Vec<i32> = (0..24 * blocks).map(level).collect();
+        let (one, two) = levels.split_at(16 * blocks);
+        let s = step(group, 1, 0, 0);
+        let (one, two) = (dc_consts(one, s), dc_consts(two, s));
+        let per = if blocks == 4 { 2 } else { 1 };
+        move |x: usize, y: usize| {
+            let (tile, x, cols) = if x < 4 * mb {
+                (&one, x, 4)
+            } else {
+                (&two, x - 4 * mb, 2)
+            };
+            let blk = mb / per;
+            let j = (x % mb) / blk + per * ((y % mb) / blk);
+            tile[((y / mb) * cols + x / mb) * blocks + j]
+        }
+    };
+    let (y_at, c_at) = (model(4, 16, 0), model(1, 4, 5));
+    let mut dec = Iv50Decoder::new();
+    dec.decode(&intra).unwrap();
+    assert_samples(dec.y().unwrap(), "luma", &y_at);
+    assert_samples(dec.v().unwrap(), "V", &c_at);
+    assert_samples(dec.u().unwrap(), "U", &c_at);
+    // The second tile moves by 16 luma samples, the first stays.
+    let moved: Vec<Mb> = (0..24)
+        .map(|m| Mb {
+            inter: true,
+            mv: (0, if m == 16 { -16 } else { 0 }),
+            ..Default::default()
+        })
+        .collect();
+    let luma = tiled(Band::new(true, moved));
+    let still = vec![Mb::default(); 24];
+    let mut chroma = tiled(Band::new(false, still));
+    chroma.flags = 2;
+    let inter = frame(1, 1, None, 0, &[Some(&luma)], Some(&chroma), Some(&chroma));
+    dec.decode(&inter).unwrap();
+    let from = |x: usize, split: usize, by: usize| if x < split { x } else { x - by };
+    assert_samples(dec.y().unwrap(), "moved luma", |x, y| {
+        y_at(from(x, 64, 16), y)
+    });
+    assert_samples(dec.v().unwrap(), "moved V", |x, y| c_at(from(x, 16, 4), y));
+}
+
+/// The intra frame of a 96x64 picture in two tiles of 64, with luma
+/// macroblocks of 8 samples (64 and 32 a tile) and chroma ones of 4 (16
+/// and 8 a tile).
+fn unequal_grids_intra() -> Vec<u8> {
+    let gop = Gop {
+        flags: 0x40,
+        luma: vec![2],
+        ..Gop::simple(96, 64)
+    };
+    let mbs =
+        |n: usize| -> Vec<Mb> { (0..n).map(|m| dc_mb(&[[3, -2, 1, 4, -5][m % 5]])).collect() };
+    let mut luma = Band::new(false, mbs(96));
+    luma.tiles = vec![64, 32];
+    let mut chroma = Band::new(false, mbs(24));
+    chroma.tiles = vec![16, 8];
+    let c = Some(&chroma);
+    frame(0, 0, Some(&gop), 0, &[Some(&luma)], c, c)
+}
+
+/// `plane` with the columns from `split` on read `by` samples further
+/// left.
+fn shifted(plane: &[Vec<u8>], split: usize, by: usize) -> Vec<Vec<u8>> {
+    let at = |x: usize| if x < split { x } else { x - by };
+    plane
+        .iter()
+        .map(|row| (0..row.len()).map(|x| row[at(x)]).collect())
+        .collect()
+}
+
+/// A chroma tile inherits from the same tile of luma band 0 also when the
+/// two have different numbers of macroblocks.
+#[test]
+fn tiles_inherit_by_tile_across_unequal_grids() {
+    let intra = unequal_grids_intra();
+    let mut dec = Iv50Decoder::new();
+    dec.decode(&intra).unwrap();
+    let (y, v) = (rows(dec.y().unwrap()), rows(dec.v().unwrap()));
+    let moved: Vec<Mb> = (0..96)
+        .map(|m| Mb {
+            inter: true,
+            mv: (0, if m == 64 { -16 } else { 0 }),
+            ..Default::default()
+        })
+        .collect();
+    let mut luma = Band::new(false, moved);
+    luma.tiles = vec![64, 32];
+    let mut chroma = Band::new(false, vec![Mb::default(); 24]);
+    chroma.tiles = vec![16, 8];
+    chroma.flags = 2;
+    let c = Some(&chroma);
+    let inter = frame(1, 1, None, 0, &[Some(&luma)], c, c);
+    dec.decode(&inter).unwrap();
+    assert_eq!(rows(dec.y().unwrap()), shifted(&y, 64, 16));
+    // Half the vector: macroblocks of 4 samples against 8.
+    assert_eq!(rows(dec.v().unwrap()), shifted(&v, 16, 8));
+}
+
+/// In a frame without band sizes, the band after one that ends in empty
+/// tiles starts on the next whole byte.
+#[test]
+fn a_band_after_empty_tiles_starts_on_a_byte() {
+    let intra = unequal_grids_intra();
+    let mut dec = Iv50Decoder::new();
+    dec.decode(&intra).unwrap();
+    let (y, v) = (rows(dec.y().unwrap()), rows(dec.v().unwrap()));
+    let moved: Vec<Mb> = (0..24)
+        .map(|m| Mb {
+            inter: true,
+            mv: (0, if m == 16 { -8 } else { 0 }),
+            ..Default::default()
+        })
+        .collect();
+    let mut chroma = Band::new(false, moved);
+    chroma.tiles = vec![16, 8];
+    let mut luma = Band::new(false, Vec::new());
+    luma.tiles = vec![0, 0];
+    let c = Some(&chroma);
+    dec.decode(&frame(1, 1, None, 0, &[Some(&luma)], c, c))
+        .unwrap();
+    assert_eq!(rows(dec.y().unwrap()), y);
+    assert_eq!(rows(dec.v().unwrap()), shifted(&v, 16, 8));
+    assert_eq!(rows(dec.u().unwrap()), shifted(&v, 16, 8));
+}
+
+/// An intra and an inter frame of a 128x128 picture with four luma bands
+/// of 64x64, in one tile or in four. The frames draw the same picture
+/// either way: only the DC sums, the vector prediction, the order of the
+/// macroblocks and the empty tiles differ.
+fn four_band_frames(tiled: bool) -> [Vec<u8>; 2] {
+    let gop = Gop {
+        flags: if tiled { 0x40 } else { 0 },
+        decomp: 1,
+        luma: vec![0; 4],
+        ..Gop::simple(128, 128)
+    };
+    // The 16x16 macroblocks of a band in decode order, tile by tile: (x,
+    // y) in macroblocks.
+    let side = if tiled { 2 } else { 4 };
+    let tiles: Vec<Vec<(usize, usize)>> = (0..16 / (side * side))
+        .map(|t| {
+            let (x0, y0) = (t % 2 * side, t / 2 * side);
+            (0..side * side)
+                .map(|k| (x0 + k % side, y0 + k / side))
+                .collect()
+        })
+        .collect();
+    let counts = vec![side * side; tiles.len()];
+    let intra_band = |band: usize| {
+        let mut mbs = Vec::new();
+        for tile in &tiles {
+            let mut last = 0;
+            for &(mx, my) in tile {
+                let mut mb = Mb::default();
+                for j in 0..4 {
+                    let (bx, by) = (2 * mx + j % 2, 2 * my + j / 2);
+                    // An irregular picture of blocks at two levels. The
+                    // low band codes the changes from block to block.
+                    let level = ((bx * 5 + by * 3 + bx * by + band) % 7 % 2) as i32 * 6;
+                    let coded = if band == 0 { level - last } else { level };
+                    last = level;
+                    if coded != 0 {
+                        mb.cbp |= 1 << j;
+                        mb.blocks.push(vec![(1, coded)]);
+                    }
+                }
+                mbs.push(mb);
+            }
+        }
+        Band {
+            tiles: counts.clone(),
+            ..Band::new(true, mbs)
+        }
+    };
+    let intra: Vec<Band> = (0..4).map(intra_band).collect();
+    // The left upper tile moves right and the right upper one down. The
+    // two left tiles stay: empty tiles when there are four.
+    let mut mbs = Vec::new();
+    let mut inherited = Vec::new();
+    for tile in &tiles {
+        let mut last = (0, 0);
+        for &(mx, my) in tile {
+            let mv = match (mx < 2, my < 2) {
+                (true, _) => (0, 0),
+                (false, true) => (0, -32),
+                (false, false) => (-32, 0),
+            };
+            inherited.push(Mb::default());
+            if !tiled || mx >= 2 {
+                mbs.push(Mb {
+                    inter: true,
+                    mv: (mv.0 - last.0, mv.1 - last.1),
+                    ..Default::default()
+                });
+            }
+            last = mv;
+        }
+    }
+    let low = Band {
+        tiles: if tiled { vec![0, 4, 0, 4] } else { vec![16] },
+        ..Band::new(true, mbs)
+    };
+    let high = Band {
+        flags: 2,
+        tiles: counts.clone(),
+        ..Band::new(true, inherited)
+    };
+    let intra: Vec<Option<&Band>> = intra.iter().map(Some).collect();
+    let inter = [Some(&low), Some(&high), Some(&high), Some(&high)];
+    [
+        frame(0, 0, Some(&gop), 0, &intra, None, None),
+        frame(1, 1, None, 0, &inter, None, None),
+    ]
+}
+
+/// Four luma bands in two rows of two tiles draw what the same bands in
+/// one tile draw, also when a coded tile follows an empty one, which
+/// ends inside a byte.
+#[test]
+fn four_bands_in_tiles_equal_one_tile() {
+    let mut one = Iv50Decoder::new();
+    let mut four = Iv50Decoder::new();
+    let mut last = Vec::new();
+    for (a, b) in four_band_frames(false).iter().zip(&four_band_frames(true)) {
+        one.decode(a).unwrap();
+        four.decode(b).unwrap();
+        let want = rows(one.y().unwrap());
+        assert!(want.iter().flatten().any(|&p| p != want[0][0]));
+        assert_ne!(want, last);
+        assert_eq!(rows(four.y().unwrap()), want);
+        last = want;
     }
 }
