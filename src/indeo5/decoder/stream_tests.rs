@@ -1142,3 +1142,37 @@ fn tiles_inherit_by_tile_across_unequal_grids() {
     // Half the vector: macroblocks of 4 samples against 8.
     assert_eq!(rows(dec.v().unwrap()), shifted(&v, 16, 8));
 }
+
+/// In a frame without band sizes, the band after one that ends in empty
+/// tiles starts on the next whole byte.
+#[test]
+fn a_band_after_empty_tiles_starts_on_a_byte() {
+    let intra = unequal_grids_intra();
+    let mut dec = Iv50Decoder::new();
+    dec.decode(&intra).unwrap();
+    let (y, v) = (rows(dec.y().unwrap()), rows(dec.v().unwrap()));
+    let mut w = BitWriter::new();
+    write_start(&mut w, 1, 1, None);
+    write_frame_header(&mut w, 0);
+    // Luma: no band flags, no checksum, quantiser 0, two empty tiles.
+    w.put(0, 8);
+    w.put(0, 6);
+    w.align();
+    w.put(0b11, 2);
+    w.align();
+    let moved: Vec<Mb> = (0..24)
+        .map(|m| Mb {
+            inter: true,
+            mv: (0, if m == 16 { -8 } else { 0 }),
+            ..Default::default()
+        })
+        .collect();
+    let mut chroma = Band::new(false, moved);
+    chroma.tiles = vec![16, 8];
+    write_band(&mut w, &chroma, 1, 0, false);
+    write_band(&mut w, &chroma, 1, 0, false);
+    dec.decode(&w.bytes).unwrap();
+    assert_eq!(rows(dec.y().unwrap()), y);
+    assert_eq!(rows(dec.v().unwrap()), shifted(&v, 16, 8));
+    assert_eq!(rows(dec.u().unwrap()), shifted(&v, 16, 8));
+}

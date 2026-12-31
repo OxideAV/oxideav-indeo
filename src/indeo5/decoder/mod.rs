@@ -676,7 +676,12 @@ impl Iv50Decoder {
                 job.decode(&mut r)?;
                 pos = match hdr.size {
                     Some(s) => pos + s as usize,
-                    None => r.byte_pos(),
+                    None => {
+                        // An empty tile at the end leaves the reader inside
+                        // a byte; the next band starts on a whole one.
+                        r.align();
+                        r.byte_pos()
+                    }
                 };
             }
         }
