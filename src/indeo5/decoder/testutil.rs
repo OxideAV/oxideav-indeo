@@ -90,6 +90,8 @@ pub(crate) struct Gop {
     pub decomp: u32,
     pub width: u32,
     pub height: u32,
+    /// `slice_size_id`, written when flags bit 6 is set.
+    pub slice: u32,
     /// The 6-bit band info of every luma band, then of the chroma band.
     pub luma: Vec<u32>,
     pub chroma: u32,
@@ -104,6 +106,7 @@ impl Gop {
             decomp: 0,
             width,
             height,
+            slice: 0,
             luma: vec![0],
             chroma: 6,
         }
@@ -118,6 +121,9 @@ pub(crate) fn write_start(w: &mut BitWriter, ftype: u32, number: u32, gop: Optio
     w.put(number, 8);
     let Some(g) = gop else { return };
     w.put(g.flags, 8);
+    if g.flags & 0x40 != 0 {
+        w.put(g.slice, 2);
+    }
     w.put(g.decomp, 3);
     w.put(15, 4);
     // Height first, then width.
@@ -163,8 +169,8 @@ pub(crate) struct Mb {
     pub blocks: Vec<Vec<(u32, i32)>>,
 }
 
-/// One band to write: a band header and one coded tile with an explicit
-/// size.
+/// One band to write: a band header and coded tiles with explicit
+/// sizes.
 pub(crate) struct Band {
     /// band_flags bits 1 (inherit), 2 and 3 (quantiser deltas) and 6
     /// (`rv` is written).
@@ -176,6 +182,8 @@ pub(crate) struct Band {
     /// block size).
     pub four: bool,
     pub mbs: Vec<Mb>,
+    /// How many of the macroblocks each tile has; empty for one tile.
+    pub tiles: Vec<usize>,
 }
 
 impl Band {
@@ -186,6 +194,7 @@ impl Band {
             rv: 8,
             four,
             mbs,
+            tiles: Vec::new(),
         }
     }
 }
@@ -205,11 +214,6 @@ pub(crate) fn write_band(
     frame_flags: u32,
     first_luma: bool,
 ) {
-    let rv = RvMap::new(band.rv as usize, &[]).unwrap();
-    let blk = BLOCK_PRESETS[7];
-    let inherit = band.flags & 2 != 0;
-    let reads_delta = band.flags & 0xc == 4;
-    let delta_always = first_luma && frame_flags & 8 != 0;
     let band_start = w.bytes.len();
     assert_eq!(band.flags & !0x4e, 0);
     w.put(band.flags, 8);
@@ -222,6 +226,34 @@ pub(crate) fn write_band(
     w.put(0, 1);
     w.put(band.gq, 5);
     w.align();
+    if band.tiles.is_empty() {
+        write_tile(w, band, &band.mbs, ftype, frame_flags, first_luma);
+    }
+    let mut mbs = &band.mbs[..];
+    for &n in &band.tiles {
+        let (tile, rest) = mbs.split_at(n);
+        write_tile(w, band, tile, ftype, frame_flags, first_luma);
+        mbs = rest;
+    }
+    if frame_flags & 0x80 != 0 {
+        w.patch24(band_start + 1, w.bytes.len() - band_start);
+    }
+}
+
+/// Write one tile of `band` with the macroblocks `mbs`.
+fn write_tile(
+    w: &mut BitWriter,
+    band: &Band,
+    mbs: &[Mb],
+    ftype: u32,
+    frame_flags: u32,
+    first_luma: bool,
+) {
+    let rv = RvMap::new(band.rv as usize, &[]).unwrap();
+    let blk = BLOCK_PRESETS[7];
+    let inherit = band.flags & 2 != 0;
+    let reads_delta = band.flags & 0xc == 4;
+    let delta_always = first_luma && frame_flags & 8 != 0;
     // Tile header (spec/03 §2): coded, explicit 24-bit size.
     let tile_start = w.bytes.len();
     w.put(0, 1);
@@ -230,7 +262,7 @@ pub(crate) fn write_band(
     w.put(0, 24);
     w.align();
     // Macroblock headers (spec/03 §4).
-    for mb in &band.mbs {
+    for mb in mbs {
         if mb.skip {
             w.put(1, 1);
             if reads_delta && delta_always {
@@ -253,7 +285,7 @@ pub(crate) fn write_band(
     }
     w.align();
     // Block data (spec/05).
-    for mb in &band.mbs {
+    for mb in mbs {
         assert_eq!(mb.blocks.len(), mb.cbp.count_ones() as usize);
         for block in &mb.blocks {
             for &(run, level) in block {
@@ -282,9 +314,6 @@ pub(crate) fn write_band(
     field.put(0xff, 8);
     field.put(tile_size as u32, 24);
     w.bytes[tile_start..tile_start + field.bytes.len()].copy_from_slice(&field.bytes);
-    if frame_flags & 0x80 != 0 {
-        w.patch24(band_start + 1, w.bytes.len() - band_start);
-    }
 }
 
 /// A whole frame: picture start, GOP header for `gop`, frame header with

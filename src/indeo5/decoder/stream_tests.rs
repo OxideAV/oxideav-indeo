@@ -1004,3 +1004,84 @@ fn synthetic_sequences_as_fuzz_seeds() {
         }
     }
 }
+
+/// A 96x64 picture in tiles of 64: two tiles in every band. The DC sum
+/// starts anew in the second tile, and the chroma macroblocks of a tile
+/// inherit from the luma macroblocks of the same tile.
+#[test]
+fn tiles_have_their_own_dc_sum_and_inherit_by_tile() {
+    let gop = Gop {
+        flags: 0x40,
+        ..Gop::simple(96, 64)
+    };
+    // Luma: 4 and 2 macroblocks of four blocks across, 4 down. Chroma
+    // (24x16, tiles of 16): the same counts, of one block.
+    let level = |k: usize| [3, -2, 1, 4, -5, 2][k % 6];
+    let coded = |n: usize, blocks: usize| -> Vec<Mb> {
+        (0..n)
+            .map(|m| {
+                let levels: Vec<i32> = (0..blocks).map(|j| level(m * blocks + j)).collect();
+                dc_mb(&levels)
+            })
+            .collect()
+    };
+    let tiled = |band: Band| Band {
+        tiles: vec![16, 8],
+        ..band
+    };
+    let luma = tiled(Band::new(true, coded(24, 4)));
+    let chroma = tiled(Band::new(false, coded(24, 1)));
+    let intra = frame(
+        0,
+        0,
+        Some(&gop),
+        0,
+        &[Some(&luma)],
+        Some(&chroma),
+        Some(&chroma),
+    );
+    // The band sample at (x, y), with macroblocks of `mb` samples and
+    // `per` blocks each way, and the first tile `split` samples wide.
+    let model = |blocks: usize, mb: usize, group: usize| {
+        let levels: Vec<i32> = (0..24 * blocks).map(level).collect();
+        let (one, two) = levels.split_at(16 * blocks);
+        let s = step(group, 1, 0, 0);
+        let (one, two) = (dc_consts(one, s), dc_consts(two, s));
+        let per = if blocks == 4 { 2 } else { 1 };
+        move |x: usize, y: usize| {
+            let (tile, x, cols) = if x < 4 * mb {
+                (&one, x, 4)
+            } else {
+                (&two, x - 4 * mb, 2)
+            };
+            let blk = mb / per;
+            let j = (x % mb) / blk + per * ((y % mb) / blk);
+            tile[((y / mb) * cols + x / mb) * blocks + j]
+        }
+    };
+    let (y_at, c_at) = (model(4, 16, 0), model(1, 4, 5));
+    let mut dec = Iv50Decoder::new();
+    dec.decode(&intra).unwrap();
+    assert_samples(dec.y().unwrap(), "luma", &y_at);
+    assert_samples(dec.v().unwrap(), "V", &c_at);
+    assert_samples(dec.u().unwrap(), "U", &c_at);
+    // The second tile moves by 16 luma samples, the first stays.
+    let moved: Vec<Mb> = (0..24)
+        .map(|m| Mb {
+            inter: true,
+            mv: (0, if m == 16 { -16 } else { 0 }),
+            ..Default::default()
+        })
+        .collect();
+    let luma = tiled(Band::new(true, moved));
+    let still = vec![Mb::default(); 24];
+    let mut chroma = tiled(Band::new(false, still));
+    chroma.flags = 2;
+    let inter = frame(1, 1, None, 0, &[Some(&luma)], Some(&chroma), Some(&chroma));
+    dec.decode(&inter).unwrap();
+    let from = |x: usize, split: usize, by: usize| if x < split { x } else { x - by };
+    assert_samples(dec.y().unwrap(), "moved luma", |x, y| {
+        y_at(from(x, 64, 16), y)
+    });
+    assert_samples(dec.v().unwrap(), "moved V", |x, y| c_at(from(x, 16, 4), y));
+}

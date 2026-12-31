@@ -6,6 +6,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- indeo5: streams with several tiles per band (gop_flags bit 6), except
+  with half-size chroma or picture sides that are not multiples of 4
+
 ## [0.0.8](https://github.com/OxideAV/oxideav-indeo/compare/v0.0.7...v0.0.8) - 2026-12-27
 
 ### Other

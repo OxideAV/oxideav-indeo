@@ -70,6 +70,8 @@ pub(crate) struct GopHeader {
     pub chroma_bands: usize,
     pub width: u32,
     pub height: u32,
+    /// The side of a luma plane's tiles, in samples; 0 for one tile.
+    pub tile_size: u32,
     /// Band info for the luma bands, then the chroma bands.
     pub luma_info: Vec<BandInfo>,
     pub chroma_info: Vec<BandInfo>,
@@ -142,12 +144,19 @@ pub(crate) fn read_gop(r: &mut Bits) -> Result<GopHeader, Iv50Error> {
         // and the key check open.
         return Err(Iv50Error::Unsupported("locked stream (gop_flags bit 5)"));
     }
-    if flags & 0x40 != 0 {
-        // `slice_size_id` (spec/02 §1.4): spec/02 §4.1 and spec/03 §1.1
-        // give different tile counts for a decomposed band and neither
-        // gives a chroma band's tile size.
-        return Err(Iv50Error::Unsupported("multiple tiles (gop_flags bit 6)"));
+    // `slice_size_id` (spec/02 §1.4): the luma plane is cut into tiles of
+    // 64, 128, 256 or 512 samples a side, the sizes the vendor driver uses.
+    if flags & 0x42 == 0x42 {
+        // No stream at hand shows the tiles of a half-size chroma plane.
+        return Err(Iv50Error::Unsupported(
+            "tiles with half-size chroma (gop_flags bits 1 and 6)",
+        ));
     }
+    let tile_size = if flags & 0x40 != 0 {
+        64 << r.read(2)
+    } else {
+        0
+    };
     if flags & 0x0a == 0x0a {
         // Half-size chroma (spec/02 §1.6) with transparency: how the
         // window of a transparency frame maps to half-size planes is
@@ -180,6 +189,14 @@ pub(crate) fn read_gop(r: &mut Bits) -> Result<GopHeader, Iv50Error> {
     };
     if width == 0 || height == 0 {
         return Err(Iv50Error::Unsupported("picture size 0x0"));
+    }
+    if tile_size != 0 && (width % 4 != 0 || height % 4 != 0) {
+        // The driver gives every band as many tiles as the luma plane. How
+        // it rounds their sides when a band is not an exact half or quarter
+        // of the picture is not established.
+        return Err(Iv50Error::Unsupported(
+            "tiles in a picture whose sides are not multiples of 4",
+        ));
     }
     let mut luma_info = Vec::with_capacity(luma_bands);
     for b in 0..luma_bands {
@@ -224,6 +241,7 @@ pub(crate) fn read_gop(r: &mut Bits) -> Result<GopHeader, Iv50Error> {
         chroma_bands,
         width,
         height,
+        tile_size,
         luma_info,
         chroma_info,
         transparency,

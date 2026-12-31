@@ -5,7 +5,7 @@ use super::band::RvMap;
 use super::headers::{BandInfo, GopHeader};
 use super::huff::{BLOCK_PRESETS, MB_PRESETS};
 use super::synth::{OutPlane, Window, four_band};
-use super::testutil::BitWriter;
+use super::testutil::{BitWriter, Gop, write_start};
 use super::*;
 
 /// The level index that dequantises to `d` at step 1 (spec/05 §2.3).
@@ -202,9 +202,9 @@ fn bad_headers_are_rejected() {
         dec.decode(&w.bytes),
         Err(Iv50Error::BadHeader("subsampling code"))
     );
-    // Several tiles, a locked stream and transparency with half-size
-    // chroma are refused.
-    for flags in [0x40, 0x20, 0x0a] {
+    // A locked stream and transparency with half-size chroma are refused,
+    // and so are tiles with half-size chroma.
+    for flags in [0x20, 0x0a, 0x42] {
         let mut w = BitWriter::new();
         w.put(0x1f, 5);
         w.put(0, 3);
@@ -216,6 +216,17 @@ fn bad_headers_are_rejected() {
             dec.decode(&w.bytes),
             Err(Iv50Error::Unsupported(_))
         ));
+    }
+    // Tiles need picture sides that are multiples of 4.
+    for (width, height, ok) in [(130, 64, false), (128, 66, false), (132, 68, true)] {
+        let mut w = BitWriter::new();
+        let gop = Gop {
+            flags: 0x40,
+            ..Gop::simple(width, height)
+        };
+        write_start(&mut w, 0, 0, Some(&gop));
+        let refused = matches!(dec.decode(&w.bytes), Err(Iv50Error::Unsupported(_)));
+        assert_eq!(refused, !ok, "{width}x{height}");
     }
     // Seven luma bands (codes 2 and 6) are refused, also when every band
     // of the frame is empty.
@@ -266,6 +277,7 @@ fn four_band_layout() -> PlaneLayout {
         chroma_bands: 1,
         width: 64,
         height: 32,
+        tile_size: 0,
         luma_info: vec![info; 4],
         chroma_info: vec![info],
         transparency: false,
