@@ -96,15 +96,17 @@
 //! band 0. Confirmed for one luma band on a 320 by 240 stream with
 //! tiles of 128 samples (LOGO.AVI of the game Tarmanian Tactics): the
 //! `YUY2` output of all its 151 frames is byte-exact against the vendor
-//! driver's. Four luma bands with tiles follow the same rule untested.
+//! driver's. Four luma bands with tiles follow the same rule, which no
+//! film at hand shows.
 //!
 //! ## Refused
 //!
 //! [`Iv50Error::Unsupported`] for what the staged text leaves open:
 //! tiles with half-size chroma or in a picture whose sides are not
-//! multiples of 4, transparency in a picture of several tiles, a locked
-//! stream (spec/02 §1.3), seven-band luma and four-band chroma (spec/06
-//! §3.3, §5.1), a transform whose size differs from the block size and the
+//! multiples of 4, transparency in a picture of several tiles, a coded
+//! tile without a size before a band's last tile, a locked stream
+//! (spec/02 §1.3), seven-band luma and four-band chroma (spec/06 §3.3,
+//! §5.1), a transform whose size differs from the block size and the
 //! one-axis and identity transforms of a chroma band (spec/06 §6 item
 //! 3), `value4` other than 2 (spec/02 §1.9), transparency together with
 //! half-size chroma, a half-size chroma band that inherits from luma

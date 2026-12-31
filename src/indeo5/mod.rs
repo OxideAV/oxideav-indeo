@@ -16,9 +16,9 @@
 //! [`Iv50Decoder::transparency`] gives a transparency stream's colour,
 //! rectangles and per-pixel mask, which the vendor driver applies when
 //! it converts to RGB. Features that no known stream uses and whose
-//! decoding is not established (several tiles, half-size chroma, locked
-//! streams, seven-band luma, four-band chroma, bitstream versions other
-//! than 2) return [`Iv50Error::Unsupported`].
+//! decoding is not established (locked streams, seven-band luma, four-band
+//! chroma, bitstream versions other than 2, several tiles together with
+//! half-size chroma or transparency) return [`Iv50Error::Unsupported`].
 //!
 //! [`Indeo5RegistryDecoder`] and [`decode_video_frame`] bridge the
 //! decoder to the `oxideav_core` codec registry.
