@@ -66,6 +66,14 @@ impl BitWriter {
         self.sym(MB_PRESETS[7], s as u32);
     }
 
+    /// Fill in a 24-bit field written as zero at bit `at`.
+    pub fn fill24(&mut self, at: usize, value: usize) {
+        for i in 0..24 {
+            let b = (value >> i) & 1;
+            self.bytes[(at + i) / 8] |= (b as u8) << ((at + i) % 8);
+        }
+    }
+
     /// Patch a 24-bit little-endian field at byte `at`.
     pub fn patch24(&mut self, at: usize, value: usize) {
         self.bytes[at..at + 3].copy_from_slice(&(value as u32).to_le_bytes()[..3]);
@@ -182,7 +190,8 @@ pub(crate) struct Band {
     /// block size).
     pub four: bool,
     pub mbs: Vec<Mb>,
-    /// How many of the macroblocks each tile has; empty for one tile.
+    /// How many of the macroblocks each tile has, 0 for an empty tile;
+    /// no entries for one tile.
     pub tiles: Vec<usize>,
 }
 
@@ -231,10 +240,16 @@ pub(crate) fn write_band(
     }
     let mut mbs = &band.mbs[..];
     for &n in &band.tiles {
+        if n == 0 {
+            w.put(1, 1);
+            continue;
+        }
         let (tile, rest) = mbs.split_at(n);
         write_tile(w, band, tile, ftype, frame_flags, first_luma);
         mbs = rest;
     }
+    // An empty tile at the end leaves the writer inside a byte.
+    w.align();
     if frame_flags & 0x80 != 0 {
         w.patch24(band_start + 1, w.bytes.len() - band_start);
     }
@@ -254,8 +269,9 @@ fn write_tile(
     let inherit = band.flags & 2 != 0;
     let reads_delta = band.flags & 0xc == 4;
     let delta_always = first_luma && frame_flags & 8 != 0;
-    // Tile header (spec/03 §2): coded, explicit 24-bit size.
-    let tile_start = w.bytes.len();
+    // Tile header (spec/03 §2): coded, explicit 24-bit size, counted
+    // from the byte that holds the tile's first bit.
+    let header = w.bit;
     w.put(0, 1);
     w.put(1, 1);
     w.put(0xff, 8);
@@ -306,14 +322,8 @@ fn write_tile(
         }
     }
     w.align();
-    let tile_size = w.bytes.len() - tile_start;
     // The 24-bit size starts 10 bits into the tile.
-    let mut field = BitWriter::new();
-    field.put(0, 1);
-    field.put(1, 1);
-    field.put(0xff, 8);
-    field.put(tile_size as u32, 24);
-    w.bytes[tile_start..tile_start + field.bytes.len()].copy_from_slice(&field.bytes);
+    w.fill24(header + 10, w.bytes.len() - header / 8);
 }
 
 /// A whole frame: picture start, GOP header for `gop`, frame header with
