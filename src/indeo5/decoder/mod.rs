@@ -101,10 +101,10 @@
 //! ## Refused
 //!
 //! [`Iv50Error::Unsupported`] for what the staged text leaves open:
-//! several tiles with half-size chroma or in a picture whose sides are
-//! not multiples of 4, a locked stream
-//! (spec/02 §1.3), seven-band luma and four-band chroma (spec/06 §3.3,
-//! §5.1), a transform whose size differs from the block size and the
+//! tiles with half-size chroma or in a picture whose sides are not
+//! multiples of 4, transparency in a picture of several tiles, a locked
+//! stream (spec/02 §1.3), seven-band luma and four-band chroma (spec/06
+//! §3.3, §5.1), a transform whose size differs from the block size and the
 //! one-axis and identity transforms of a chroma band (spec/06 §6 item
 //! 3), `value4` other than 2 (spec/02 §1.9), transparency together with
 //! half-size chroma, a half-size chroma band that inherits from luma

@@ -198,6 +198,14 @@ pub(crate) fn read_gop(r: &mut Bits) -> Result<GopHeader, Iv50Error> {
             "tiles in a picture whose sides are not multiples of 4",
         ));
     }
+    if flags & 8 != 0 && tile_size != 0 && width.max(height) > tile_size {
+        // The driver codes the transparency mask tile by tile. `mask.rs`
+        // reads one run over the whole picture, and no stream at hand has
+        // both.
+        return Err(Iv50Error::Unsupported(
+            "transparency in a picture of several tiles (gop_flags bits 3 and 6)",
+        ));
+    }
     let mut luma_info = Vec::with_capacity(luma_bands);
     for b in 0..luma_bands {
         luma_info.push(read_band_info(r, b, 0)?);

@@ -228,6 +228,18 @@ fn bad_headers_are_rejected() {
         let refused = matches!(dec.decode(&w.bytes), Err(Iv50Error::Unsupported(_)));
         assert_eq!(refused, !ok, "{width}x{height}");
     }
+    // Transparency is refused with two tiles of 64, not with one of 128.
+    for (slice, ok) in [(0, false), (1, true)] {
+        let mut w = BitWriter::new();
+        let gop = Gop {
+            flags: 0x48,
+            slice,
+            ..Gop::simple(128, 64)
+        };
+        write_start(&mut w, 0, 0, Some(&gop));
+        let refused = matches!(dec.decode(&w.bytes), Err(Iv50Error::Unsupported(_)));
+        assert_eq!(refused, !ok, "slice_size_id {slice}");
+    }
     // Seven luma bands (codes 2 and 6) are refused, also when every band
     // of the frame is empty.
     for sub in [2, 6] {
