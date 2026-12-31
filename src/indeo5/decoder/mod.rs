@@ -827,6 +827,10 @@ fn build_layout(gop: &GopHeader) -> Vec<PlaneLayout> {
     let (cw, ch) = gop.chroma_size();
     let (cw, ch) = (cw as usize, ch as usize);
     let mut layouts = Vec::with_capacity(3);
+    // The first record of each tile of luma band 0. Every band has the same
+    // number of tiles, but its macroblocks can be of another size, so the
+    // inheriting bands look their tile's records up here.
+    let mut rec_bases: Vec<usize> = Vec::new();
     for plane in 0..3 {
         let (pw, ph, infos) = if plane == 0 {
             (lw, lh, &gop.luma_info)
@@ -864,20 +868,23 @@ fn build_layout(gop: &GopHeader) -> Vec<PlaneLayout> {
                 side = bw.max(bh);
             }
             let mut tiles = Vec::new();
-            let mut rec_base = 0;
+            let mut next_rec = 0;
             for y in (0..bh).step_by(side) {
                 for x in (0..bw).step_by(side) {
                     let (w, h) = (side.min(bw - x), side.min(bh - y));
                     let (cols, rows) = (w.div_ceil(mb), h.div_ceil(mb));
+                    if plane == 0 && bi == 0 {
+                        rec_bases.push(next_rec);
+                        next_rec += cols * rows;
+                    }
                     tiles.push(TileGeom {
                         x,
                         y,
                         cols,
                         rows,
                         copy_width: if x + side < bw { side } else { pitch - x },
-                        rec_base,
+                        rec_base: rec_bases[tiles.len()],
                     });
-                    rec_base += cols * rows;
                 }
             }
             bands.push(BandGeom {

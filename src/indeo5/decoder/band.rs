@@ -36,7 +36,8 @@ pub(crate) struct TileGeom {
     pub rows: usize,
     /// Width in samples of the area an empty tile copies.
     pub copy_width: usize,
-    /// Index of the tile's first macroblock in the luma band 0 records.
+    /// Index in the luma band 0 records of the first macroblock of luma
+    /// band 0's tile at this position, in every band.
     pub rec_base: usize,
 }
 

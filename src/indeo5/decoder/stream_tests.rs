@@ -1085,3 +1085,60 @@ fn tiles_have_their_own_dc_sum_and_inherit_by_tile() {
     });
     assert_samples(dec.v().unwrap(), "moved V", |x, y| c_at(from(x, 16, 4), y));
 }
+
+/// The intra frame of a 96x64 picture in two tiles of 64, with luma
+/// macroblocks of 8 samples (64 and 32 a tile) and chroma ones of 4 (16
+/// and 8 a tile).
+fn unequal_grids_intra() -> Vec<u8> {
+    let gop = Gop {
+        flags: 0x40,
+        luma: vec![2],
+        ..Gop::simple(96, 64)
+    };
+    let mbs =
+        |n: usize| -> Vec<Mb> { (0..n).map(|m| dc_mb(&[[3, -2, 1, 4, -5][m % 5]])).collect() };
+    let mut luma = Band::new(false, mbs(96));
+    luma.tiles = vec![64, 32];
+    let mut chroma = Band::new(false, mbs(24));
+    chroma.tiles = vec![16, 8];
+    let c = Some(&chroma);
+    frame(0, 0, Some(&gop), 0, &[Some(&luma)], c, c)
+}
+
+/// `plane` with the columns from `split` on read `by` samples further
+/// left.
+fn shifted(plane: &[Vec<u8>], split: usize, by: usize) -> Vec<Vec<u8>> {
+    let at = |x: usize| if x < split { x } else { x - by };
+    plane
+        .iter()
+        .map(|row| (0..row.len()).map(|x| row[at(x)]).collect())
+        .collect()
+}
+
+/// A chroma tile inherits from the same tile of luma band 0 also when the
+/// two have different numbers of macroblocks.
+#[test]
+fn tiles_inherit_by_tile_across_unequal_grids() {
+    let intra = unequal_grids_intra();
+    let mut dec = Iv50Decoder::new();
+    dec.decode(&intra).unwrap();
+    let (y, v) = (rows(dec.y().unwrap()), rows(dec.v().unwrap()));
+    let moved: Vec<Mb> = (0..96)
+        .map(|m| Mb {
+            inter: true,
+            mv: (0, if m == 64 { -16 } else { 0 }),
+            ..Default::default()
+        })
+        .collect();
+    let mut luma = Band::new(false, moved);
+    luma.tiles = vec![64, 32];
+    let mut chroma = Band::new(false, vec![Mb::default(); 24]);
+    chroma.tiles = vec![16, 8];
+    chroma.flags = 2;
+    let c = Some(&chroma);
+    let inter = frame(1, 1, None, 0, &[Some(&luma)], c, c);
+    dec.decode(&inter).unwrap();
+    assert_eq!(rows(dec.y().unwrap()), shifted(&y, 64, 16));
+    // Half the vector: macroblocks of 4 samples against 8.
+    assert_eq!(rows(dec.v().unwrap()), shifted(&v, 16, 8));
+}
